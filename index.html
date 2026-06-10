@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lab 6 - Computer Vision as IoT Sensor</title>
+<style>
+:root{--blue:#0b3f75;--orange:#f28c28;--bg:#f5f7fb;--card:#ffffff;--line:#d9e1ec;--text:#1f2937;}
+body{font-family:Arial, Helvetica, sans-serif;background:var(--bg);color:var(--text);margin:0;}
+header{background:linear-gradient(90deg,#0b3f75,#145da0);color:white;padding:20px 28px;}
+header h1{margin:0 0 6px 0;font-size:26px;}
+header p{margin:0;opacity:.95;}
+main{max-width:1240px;margin:20px auto;padding:0 18px 32px;}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 8px rgba(20,40,80,.05);}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
+@media(max-width:900px){.grid2,.grid3{grid-template-columns:1fr;}}
+button{background:#0b5cad;color:white;border:0;border-radius:8px;padding:9px 12px;margin:4px;cursor:pointer;font-weight:600;}
+button.secondary{background:#5b6472;} button.warn{background:#b45309;}
+input,select{padding:8px;border:1px solid #b8c4d6;border-radius:8px;min-width:220px;background:white;}
+.source-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;}
+.status{display:inline-block;margin-left:8px;padding:6px 10px;border-radius:8px;background:#eef4fb;color:#0b3f75;font-size:13px;font-weight:700;}
+.status.ok{background:#dcfce7;color:#166534;}.status.bad{background:#fee2e2;color:#991b1b;}
+.status.warn{background:#fef3c7;color:#92400e;}
+.param-grid{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:10px;margin-top:10px;}
+.param-grid label{display:block;font-size:13px;color:#4b5563;margin-bottom:4px;}
+.param-grid input{min-width:0;width:100%;box-sizing:border-box;}
+@media(max-width:900px){.param-grid{grid-template-columns:1fr 1fr;}}
+.small{font-size:13px;color:#4b5563;}.metric{font-size:28px;font-weight:700;color:#0b3f75;}
+img{max-width:100%;border:1px solid #ccd6e0;border-radius:10px;background:#eef2f7;}
+#stream{width:100%;min-height:270px;object-fit:contain;}
+pre{background:#0b1220;color:#e5e7eb;border-radius:10px;padding:12px;overflow:auto;max-height:360px;}
+table{width:100%;border-collapse:collapse;font-size:13px;} th,td{border-bottom:1px solid #e5e7eb;padding:8px;text-align:left;} th{background:#eef4fb;color:#0b3f75;}
+.badge{display:inline-block;background:#e8f2ff;color:#0b3f75;padding:3px 8px;border-radius:999px;font-size:12px;font-weight:700;margin-left:6px;}
+</style>
+</head>
+<body>
+<header>
+<h1>Lab 6 - Computer Vision as IoT Sensor</h1>
+<p>Camera/ảnh được đưa vào hệ thống như một cảm biến IoT: stream → snapshot/video/motion → xử lý ảnh → metadata → event → dashboard.</p>
+</header>
+<main>
+<section class="card">
+<h2>1. Điều khiển camera stream <span class="badge">Laptop camera hoặc IP camera</span></h2>
+<p class="small">Nhập <b>0</b> cho camera laptop. Với IP camera, nhập IP như <code>192.168.1.10</code>, <code>192.168.1.10:8080</code>, hoặc URL stream đầy đủ như <code>http://192.168.1.10:8080/video</code> / <code>rtsp://...</code>.</p>
+<div class="source-row">
+<label>Camera source: </label><input id="source" value="0" placeholder="0, auto, IP, hoặc URL stream" />
+<button class="secondary" onclick="useLaptopCamera()">Laptop camera</button>
+<button onclick="testCamera()">Kiểm tra kết nối</button>
+<span id="cameraStatus" class="status">Chưa kiểm tra</span>
+</div>
+<div class="source-row">
+<label>IP camera: </label><input id="ipAddress" placeholder="VD: 192.168.1.10 hoặc 192.168.1.10:8080" />
+<select id="ipProfile">
+<option value="android">Android IP Webcam: /video</option>
+<option value="mjpeg">MJPEG: /?action=stream</option>
+<option value="snapshot">Snapshot: /shot.jpg</option>
+<option value="rtsp">RTSP: /stream1</option>
+<option value="custom">Giữ nguyên nội dung nhập</option>
+</select>
+<button onclick="applyIpCamera()">Dùng IP camera</button>
+</div>
+<div style="margin-top:10px">
+<button onclick="startStream()">Bật cam</button>
+<button class="secondary" onclick="stopStream()">Tắt cam</button>
+<button id="motionToggleBtn" onclick="toggleMotionDetection()">Bật phát hiện chuyển động</button>
+<button onclick="snapshot()">Chụp snapshot</button>
+<button class="warn" onclick="recordVideo()">Ghi video 5s</button>
+<span id="motionStatus" class="status">Chưa theo dõi</span>
+</div>
+</section>
+<section class="grid2">
+<div class="card"><h3>Live stream</h3><img id="stream" alt="Camera stream" onerror="handleStreamError()" /></div>
+<div class="card"><h3>Upload ảnh có sẵn</h3><p class="small">Dùng khi chưa có camera hoặc cần kiểm tra pipeline bằng ảnh mẫu.</p><input id="file" type="file" accept="image/*" /><br><button onclick="uploadImage()">Upload và xử lý ảnh</button></div>
+</section>
+<section class="card">
+<h2>2. Thực nghiệm thay đổi tham số <span class="badge">Nâng cao</span></h2>
+<p class="small">Các bước: cố định vật thể và camera, đổi một nhóm tham số, chạy đo nhiều frame, ghi kết quả CSV, sau đó so sánh tốc độ xử lý và chỉ số ảnh. Thay đổi môi trường như ánh sáng, khoảng cách, góc camera rồi chạy lại cùng cấu hình để đối chiếu.</p>
+<div class="param-grid">
+<div><label>Width</label><input id="expWidth" type="number" value="640" min="160" max="1920" /></div>
+<div><label>Height</label><input id="expHeight" type="number" value="480" min="120" max="1080" /></div>
+<div><label>FPS mục tiêu</label><input id="expFps" type="number" value="10" min="1" max="30" /></div>
+<div><label>Số frame đo</label><input id="expSamples" type="number" value="20" min="1" max="120" /></div>
+<div><label>Blur kernel</label><input id="expBlur" type="number" value="0" min="0" max="31" step="2" /></div>
+<div><label>Threshold</label><input id="expThreshold" type="number" value="120" min="0" max="255" /></div>
+<div><label>Canny low</label><input id="expCannyLow" type="number" value="80" min="0" max="255" /></div>
+<div><label>Canny high</label><input id="expCannyHigh" type="number" value="160" min="1" max="255" /></div>
+</div>
+<div class="source-row">
+<input id="expNote" placeholder="Ghi chú môi trường: sáng/tối, khoảng cách, góc camera..." />
+<button onclick="runExperiment()">Chạy experiment</button>
+<button class="secondary" onclick="loadExperiments()">Tải lịch sử</button>
+</div>
+<div id="experimentTable"></div>
+</section>
+<section class="grid2">
+<div class="card"><h3>Ảnh gốc / snapshot mới nhất</h3><img id="raw" alt="Raw image" /></div>
+<div class="card"><h3>Ảnh xử lý bốn bước</h3><p class="small">Một ảnh tổng hợp gồm: resize, grayscale, threshold và edge. Đây là phần quan sát trực quan nhất của pipeline xử lý ảnh.</p><img id="processed" alt="Processed steps" /></div>
+</section>
+<section class="grid2">
+<div class="card">
+<h3>Grounding DINO + OpenCV</h3>
+<p class="small">Nhập các đối tượng cần tìm bằng tiếng Anh, cách nhau bằng dấu chấm.</p>
+<input id="dinoPrompt" value="person. phone. bottle. book. bag. laptop." />
+<button onclick="snapshotClassify()">Chụp + phân loại</button>
+<button class="secondary" onclick="uploadClassify()">Upload + phân loại</button>
+<div id="dinoResult"></div>
+</div>
+<div class="card"><h3>Ảnh đã phân loại</h3><img id="detected" alt="Grounding DINO result" /></div>
+</section>
+<section class="grid3">
+<div class="card"><div class="metric" id="metadataCount">0</div><div>ảnh đã ghi metadata</div></div>
+<div class="card"><div class="metric" id="eventCount">0</div><div>event đã sinh</div></div>
+<div class="card"><div class="metric" id="latestEvent">-</div><div>event mới nhất</div></div>
+</section>
+<section class="card"><h2>5. Kết quả thao tác gần nhất</h2><pre id="out">Chưa có dữ liệu. Thực hiện stream, snapshot, upload ảnh, motion capture hoặc experiment để quan sát JSON response.</pre></section>
+<section class="grid2">
+<div class="card"><h2>6. Metadata ảnh</h2><p class="small">Metadata cho biết ảnh đến từ đâu, khi nào, kích thước bao nhiêu, độ sáng và đường dẫn lưu ở đâu.</p><div id="metadataTable"></div></div>
+<div class="card"><h2>7. Event ảnh</h2><p class="small">Event là thông tin vận hành sinh từ ảnh, ví dụ ảnh đã xử lý, ảnh tối, có chuyển động hoặc đã ghi video.</p><div id="eventTable"></div></div>
+</section>
+</main>
+<script>
+function source(){ return encodeURIComponent(document.getElementById('source').value || '0'); }
+function setCameraStatus(text, ok){ const el=document.getElementById('cameraStatus'); el.textContent=text; el.className='status '+(ok?'ok':'bad'); }
+let cameraRunning=false;
+let motionDetectionEnabled=false;
+let motionPollTimer=null;
+let streamRestartTimer=null;
+let streamWatchdogTimer=null;
+let dinoPollTimer=null;
+let lastStreamStartAt=0;
+function setMotionStatus(text, kind=''){ const el=document.getElementById('motionStatus'); el.textContent=text; el.className='status '+kind; }
+function setMotionToggleLabel(){ document.getElementById('motionToggleBtn').textContent=motionDetectionEnabled ? 'Tắt phát hiện chuyển động' : 'Bật phát hiện chuyển động'; }
+function useLaptopCamera(){ document.getElementById('source').value='0'; setCameraStatus('Đã chọn camera laptop', true); }
+function buildIpSource(){
+ const raw=document.getElementById('ipAddress').value.trim();
+ const profile=document.getElementById('ipProfile').value;
+ if(!raw){ alert('Cần nhập IP hoặc URL camera.'); return null; }
+ if(profile==='custom' || raw.includes('://')) return raw;
+ const address=raw.replace(/^https?:\/\//,'').replace(/^rtsp:\/\//,'').replace(/\/+$/,'');
+ if(profile==='android') return 'http://'+address+(address.includes(':')?'/video':':8080/video');
+ if(profile==='mjpeg') return 'http://'+address+(address.includes(':')?'/?action=stream':':8080/?action=stream');
+ if(profile==='snapshot') return 'http://'+address+(address.includes(':')?'/shot.jpg':':8080/shot.jpg');
+ if(profile==='rtsp') return 'rtsp://'+address+(address.includes(':')?'/stream1':':554/stream1');
+ return raw;
+}
+function applyIpCamera(){ const value=buildIpSource(); if(!value) return; document.getElementById('source').value=value; testCamera(); }
+async function testCamera(){
+ setCameraStatus('Đang kiểm tra...', true);
+ try{
+  const r=await fetch('/camera-status?source='+source());
+  const d=await r.json();
+  setOut(d);
+  setCameraStatus(d.connected ? ('Đã kết nối: '+d.width+'x'+d.height) : 'Không kết nối được', !!d.connected);
+ }catch(err){
+  setOut({error:String(err)});
+  setCameraStatus('Lỗi kiểm tra kết nối', false);
+ }
+}
+function setOut(data){ document.getElementById('out').textContent = JSON.stringify(data, null, 2); }
+function setImages(data){ if(data.raw_image_url){document.getElementById('raw').src=data.raw_image_url+'?t='+Date.now();} if(data.processed_image_url){document.getElementById('processed').src=data.processed_image_url+'?t='+Date.now();} if(data.detection_image_url){document.getElementById('detected').src=data.detection_image_url+'?t='+Date.now();} if(data.video_url){ setOut({...data, note:'Video đã được lưu; mở đường dẫn video_url nếu trình duyệt hỗ trợ.'}); } }
+function streamUrl(){
+ return motionDetectionEnabled
+  ? '/motion_feed?threshold=25&min_area=5000&cooldown=2&source='+source()+'&t='+Date.now()
+  : '/dino_feed?source='+source()+'&prompt='+dinoPrompt()+'&box_threshold=0.30&text_threshold=0.25&interval=3&t='+Date.now();
+}
+function renderStream(){
+ lastStreamStartAt=Date.now();
+ document.getElementById('stream').src=streamUrl();
+ setMotionStatus(motionDetectionEnabled ? 'Camera đang bật, đang phát hiện chuyển động' : 'Camera đang bật, đang nhận diện liên tục', motionDetectionEnabled ? 'warn' : 'ok');
+}
+function startStream(){
+ cameraRunning=true;
+ renderStream();
+ if(dinoPollTimer){ clearInterval(dinoPollTimer); }
+ if(!motionDetectionEnabled){ dinoPollTimer=setInterval(checkDinoLatest, 2000); }
+}
+function stopStream(){
+ cameraRunning=false;
+ motionDetectionEnabled=false;
+ document.getElementById('stream').src='';
+ if(motionPollTimer){ clearInterval(motionPollTimer); motionPollTimer=null; }
+ if(dinoPollTimer){ clearInterval(dinoPollTimer); dinoPollTimer=null; }
+ if(streamRestartTimer){ clearTimeout(streamRestartTimer); streamRestartTimer=null; }
+ if(streamWatchdogTimer){ clearInterval(streamWatchdogTimer); streamWatchdogTimer=null; }
+ setMotionToggleLabel();
+ setMotionStatus('Camera đã tắt', '');
+}
+function toggleMotionDetection(){
+ motionDetectionEnabled=!motionDetectionEnabled;
+ setMotionToggleLabel();
+ if(motionDetectionEnabled){
+  if(!cameraRunning){ cameraRunning=true; }
+  renderStream();
+  setMotionStatus('Đang phát hiện chuyển động', 'warn');
+  if(dinoPollTimer){ clearInterval(dinoPollTimer); dinoPollTimer=null; }
+  if(motionPollTimer){ clearInterval(motionPollTimer); }
+  motionPollTimer=setInterval(checkMotionLatest, 1000);
+  if(streamWatchdogTimer){ clearInterval(streamWatchdogTimer); }
+  streamWatchdogTimer=setInterval(keepMotionStreamAlive, 3000);
+ }else{
+  if(motionPollTimer){ clearInterval(motionPollTimer); motionPollTimer=null; }
+  if(streamWatchdogTimer){ clearInterval(streamWatchdogTimer); streamWatchdogTimer=null; }
+  if(cameraRunning){ renderStream(); }
+  if(dinoPollTimer){ clearInterval(dinoPollTimer); }
+  dinoPollTimer=setInterval(checkDinoLatest, 2000);
+  setMotionStatus(cameraRunning ? 'Đã tắt phát hiện, camera vẫn bật' : 'Đã tắt phát hiện', '');
+ }
+}
+function keepMotionStreamAlive(){
+ if(!cameraRunning || !motionDetectionEnabled) return;
+ const img=document.getElementById('stream');
+ if(!img.src || (Date.now()-lastStreamStartAt>4000 && img.naturalWidth===0) || Date.now()-lastStreamStartAt>60000){
+  setMotionStatus('Đang duy trì camera phát hiện chuyển động...', 'warn');
+  renderStream();
+ }
+}
+function handleStreamError(){
+ if(!cameraRunning) return;
+ if(streamRestartTimer) return;
+ setMotionStatus('Stream bị ngắt, đang mở lại camera...', 'warn');
+ streamRestartTimer=setTimeout(function(){
+  streamRestartTimer=null;
+  if(cameraRunning){ renderStream(); }
+ }, 1000);
+}
+async function checkMotionLatest(){
+ if(!motionDetectionEnabled) return;
+ try{
+  const d=await (await fetch('/motion-latest?t='+Date.now())).json();
+  if(d.result && d.result.image_id){
+   setOut(d.result);
+   setImages(d.result);
+   refreshDashboard();
+   setMotionStatus('Đã chụp chuyển động: score '+d.motion_score, 'ok');
+  }else if(d.error){
+   setMotionStatus('Đang tự khôi phục stream chuyển động...', 'warn');
+   renderStream();
+  }else{
+   setMotionStatus('Đang theo dõi, chưa có chuyển động', 'warn');
+  }
+ }catch(err){
+  setOut({error:String(err)});
+  setMotionStatus('Lỗi theo dõi chuyển động', 'bad');
+ }
+}
+async function checkDinoLatest(){
+ if(!cameraRunning || motionDetectionEnabled) return;
+ try{
+  const state=await (await fetch('/dino-latest?t='+Date.now())).json();
+  if(state.result){
+   showDinoResult(state.result);
+   setOut(state.result);
+   if(state.result.detection_image_url){ document.getElementById('detected').src=state.result.detection_image_url+'?t='+Date.now(); }
+  }else if(state.running){
+   document.getElementById('dinoResult').innerHTML='<p class="small">Grounding DINO đang nhận diện...</p>';
+  }else if(state.error){
+   document.getElementById('dinoResult').innerHTML='<p class="small">'+state.error+'</p>';
+  }
+ }catch(err){
+  document.getElementById('dinoResult').innerHTML='<p class="small">Không đọc được kết quả nhận diện: '+String(err)+'</p>';
+ }
+}
+async function snapshot(){ const r=await fetch('/snapshot?source='+source()); const d=await r.json(); setOut(d); setImages(d); refreshDashboard(); }
+async function recordVideo(){ const r=await fetch('/record-video?seconds=5&source='+source()); const d=await r.json(); setOut(d); refreshDashboard(); }
+async function uploadImage(){ const f=document.getElementById('file').files[0]; if(!f){alert('Cần chọn một ảnh.');return;} const fd=new FormData(); fd.append('file', f); const r=await fetch('/upload-image?device_id=image_upload_dashboard',{method:'POST',body:fd}); const d=await r.json(); setOut(d); setImages(d); refreshDashboard(); }
+function dinoPrompt(){ return encodeURIComponent(document.getElementById('dinoPrompt').value || 'person. phone. bottle.'); }
+function showDinoResult(result){
+ const gd=result.grounding_dino || result;
+ if(gd.detection_image_url){ document.getElementById('detected').src=gd.detection_image_url+'?t='+Date.now(); }
+ if(gd.status && gd.status!=='ok'){ document.getElementById('dinoResult').innerHTML='<p class="small">'+(gd.error || gd.status)+'</p>'; return; }
+ document.getElementById('dinoResult').innerHTML=tableFromRows(gd.detections || [], ['label','score','box']);
+}
+async function snapshotClassify(){
+ setOut({status:'Đang chụp và phân loại bằng Grounding DINO...'});
+ const r=await fetch('/snapshot-classify?source='+source()+'&prompt='+dinoPrompt()+'&box_threshold=0.30&text_threshold=0.25');
+ const d=await r.json();
+ setOut(d); setImages(d); showDinoResult(d); refreshDashboard();
+}
+async function uploadClassify(){
+ const f=document.getElementById('file').files[0]; if(!f){alert('Cần chọn một ảnh.');return;}
+ const fd=new FormData(); fd.append('file', f);
+ setOut({status:'Đang upload và phân loại bằng Grounding DINO...'});
+ const r=await fetch('/upload-classify?prompt='+dinoPrompt()+'&box_threshold=0.30&text_threshold=0.25',{method:'POST',body:fd});
+ const d=await r.json();
+ setOut(d); setImages(d); showDinoResult(d); refreshDashboard();
+}
+function expParam(id){ return encodeURIComponent(document.getElementById(id).value); }
+async function runExperiment(){
+ const qs='source='+source()
+  +'&width='+expParam('expWidth')
+  +'&height='+expParam('expHeight')
+  +'&fps='+expParam('expFps')
+  +'&samples='+expParam('expSamples')
+  +'&blur='+expParam('expBlur')
+  +'&threshold='+expParam('expThreshold')
+  +'&canny_low='+expParam('expCannyLow')
+  +'&canny_high='+expParam('expCannyHigh')
+  +'&note='+expParam('expNote');
+ setOut({status:'Đang chạy parameter experiment...'});
+ const r=await fetch('/parameter-experiment?'+qs);
+ const d=await r.json();
+ setOut(d);
+ loadExperiments();
+}
+async function loadExperiments(){ const data=await (await fetch('/experiments?limit=10')).json(); document.getElementById('experimentTable').innerHTML=tableFromRows(data.items,['timestamp','width','height','target_fps','samples','blur_kernel','threshold_value','avg_processing_ms','achieved_fps','avg_brightness','avg_threshold_ratio','avg_edge_pixels','note']); }
+function tableFromRows(rows, cols){ if(!rows || rows.length===0) return '<p class="small">Chưa có dữ liệu.</p>'; let html='<table><thead><tr>'; for(const c of cols){html+='<th>'+c+'</th>';} html+='</tr></thead><tbody>'; for(const row of rows.slice().reverse()){ html+='<tr>'; for(const c of cols){html+='<td>'+(row[c]??'')+'</td>';} html+='</tr>'; } html+='</tbody></table>'; return html; }
+async function refreshDashboard(){ const latest=await (await fetch('/latest')).json(); document.getElementById('metadataCount').textContent=latest.metadata_count || 0; document.getElementById('eventCount').textContent=latest.event_count || 0; document.getElementById('latestEvent').textContent=(latest.latest_event && latest.latest_event.event_type) ? latest.latest_event.event_type : '-'; if(latest.raw_image_url){document.getElementById('raw').src=latest.raw_image_url+'?t='+Date.now();} if(latest.processed_image_url){document.getElementById('processed').src=latest.processed_image_url+'?t='+Date.now();}
+ const meta=await (await fetch('/metadata?limit=8')).json(); const ev=await (await fetch('/events?limit=8')).json(); document.getElementById('metadataTable').innerHTML=tableFromRows(meta.items,['image_id','timestamp','source_type','width','height','brightness','processing_status']); document.getElementById('eventTable').innerHTML=tableFromRows(ev.items,['event_type','timestamp','severity','score','explanation']); }
+refreshDashboard(); loadExperiments(); setInterval(refreshDashboard, 5000);
+</script>
+</body>
+</html>
